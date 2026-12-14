@@ -23263,6 +23263,13 @@ isbc8010b
 @source:intel/isbc8030.cpp
 isbc8030
 
+@source:intel/ndsws.cpp
+ndsws
+
+@source:intel/nrm.cpp
+nrm
+nrmc
+
 @source:intel/rex6000.cpp
 ds2
 oz750
