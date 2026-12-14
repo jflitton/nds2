@@ -38,6 +38,7 @@
 !/.travis.yml
 !/makefile
 !/mame.doxygen
+!/nds2/
 !/*.md
 !/*.bdf
 !/LICENSE

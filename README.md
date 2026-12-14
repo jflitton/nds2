@@ -1,3 +1,5 @@
+> **nds2:** this fork adds Intel's NDS-II network to MAME. See [nds2/README.md](nds2/README.md).
+
 # MAME
 
 ## What is MAME?
