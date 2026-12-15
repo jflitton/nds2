@@ -49,7 +49,13 @@
               ON = 1 (Series IV Installation & Checkout 121757-005,
               Table 3-1): S2-5..7 boot device, S2-3/4 unit, S2-8 network
               boot.  60h (S2-6 + S2-7) = Wini_P35, the Priam.
-      FFEE    74LS259 latch, Q0 = CPIO LED (0 = on)
+      FFEE    74LS259 latch U52 (Series IV schematic 135283 sheet 6):
+              Q0 = CPIO LED (0 = on), Q1-Q5 = test points DTP1-5,
+              Q5 = 8272 reset (VTEST/FDC RESET), Q6 = keyboard reset,
+              Q7 = floppy motor (FD MOTOR CNTL).  Q1-Q4 also drive
+              KYBD INT 85, MOD RATE SLCT, MOD FREQ SLCT and INT CTS/.
+      FFF0/1  8272 TC (FDC TERM), pulsed by a write
+      FFF2/3  8272 DACK/: the 8089 moves floppy data through here
       FFF4/5  8272 floppy controller (status, data)
       FFF6/7  8741 U95 (106122-001), the CRT UPI: data bytes are characters
               for an 80-column screen; commands 08-0B read its ROM, 0C tests
@@ -157,6 +163,7 @@ public:
 		, m_u95(*this, "u95")
 		, m_u143(*this, "u143")
 		, m_fdc(*this, "fdc")
+		, m_floppy(*this, "fdc:0")
 		, m_spu(*this, "spu")
 		, m_spic(*this, "spu_pic%u", 0U)
 		, m_spit(*this, "spu_pit")
@@ -200,6 +207,7 @@ private:
 	uint8_t csu_r(offs_t offset);
 	void csu_w(offs_t offset, uint8_t data);
 	void latch_w(uint8_t data);
+	void fd_motor_w(int state);
 	uint8_t cpio_slave_ack(offs_t offset);
 	uint8_t spu_slave_ack(offs_t offset);
 
@@ -235,6 +243,7 @@ private:
 	required_device<upi41_cpu_device> m_u95;    // CRT UPI at FFF6/7
 	required_device<upi41_cpu_device> m_u143;   // UPI at FFF8/9
 	required_device<i8272a_device> m_fdc;
+	required_device<floppy_connector> m_floppy;
 	required_device<i8086_cpu_device> m_spu;
 	required_device_array<pic8259_device, 2> m_spic;
 	required_device<pit8253_device> m_spit;
@@ -308,6 +317,11 @@ void nrm_state::cpio_io(address_map &map)
 	map(0xffe8, 0xffeb).rw(m_pit, FUNC(pit8253_device::read), FUNC(pit8253_device::write));
 	map(0xffec, 0xffec).portr("S2");
 	map(0xffee, 0xffee).w(FUNC(nrm_state::latch_w));
+	// FFF0/1 pulse the 8272's TC (FDC TERM) and FFF2/3 are its DACK/ (Series IV
+	// schematic 135283 sheet 5).  The boot ROM's 8089 channel program moves the
+	// data through FFF2 and writes FFF0 when its byte count runs out.
+	map(0xfff0, 0xfff1).lw8(NAME([this] (uint8_t data) { m_fdc->tc_w(true); m_fdc->tc_w(false); }));
+	map(0xfff2, 0xfff3).rw(m_fdc, FUNC(i8272a_device::dma_r), FUNC(i8272a_device::dma_w));
 	map(0xfff4, 0xfff5).m(m_fdc, FUNC(i8272a_device::map));
 	map(0xfff6, 0xfff7).rw(m_u95, FUNC(upi41_cpu_device::upi41_master_r), FUNC(upi41_cpu_device::upi41_master_w));
 	map(0xfff8, 0xfff9).rw(m_u143, FUNC(upi41_cpu_device::upi41_master_r), FUNC(upi41_cpu_device::upi41_master_w));
@@ -537,6 +551,13 @@ void nrm_state::csu_w(offs_t offset, uint8_t data)
 void nrm_state::latch_w(uint8_t data)
 {
 	m_latch->write_bit(data & 7, BIT(data, 3));
+}
+
+// FD MOTOR CNTL high pulls MOTOR ON/ low through a 74S38 (U67).
+void nrm_state::fd_motor_w(int state)
+{
+	if (floppy_image_device *floppy = m_floppy->get_device())
+		floppy->mon_w(state ? 0 : 1);
 }
 
 uint8_t nrm_state::cpio_slave_ack(offs_t offset)
@@ -850,7 +871,10 @@ INPUT_PORTS_END
 
 static void nrm_floppies(device_slot_interface &device)
 {
-	device.option_add("525dd", FLOPPY_525_DD);
+	// Shugart SA-460: double-sided, 80 tracks (96 tpi), 300 rpm.  Series IV
+	// disks are 8 x 512-byte MFM sectors, with 15 x 128-byte FM sectors on
+	// cylinder 0 side 0.
+	device.option_add("525qd", FLOPPY_525_QD);
 }
 
 // The console is a TeleVideo 950 as far as OS88 is concerned (see nrm_term.cpp)
@@ -926,6 +950,8 @@ void nrm_state::nrm(machine_config &config)
 
 	LS259(config, m_latch);
 	m_latch->q_out_cb<0>().set_output("cpio_led").invert();
+	m_latch->q_out_cb<5>().set(m_fdc, FUNC(i8272a_device::reset_w));
+	m_latch->q_out_cb<7>().set(FUNC(nrm_state::fd_motor_w));
 
 	// 8089 I/O processor (D8089, 104113-051).  OS88 initialises it with
 	// channel attention on port FFFF.  SINTR lines not known yet.
@@ -934,13 +960,18 @@ void nrm_state::nrm(machine_config &config)
 	m_iop->set_addrmap(AS_IO, &nrm_state::iop_io);
 	m_iop->set_data_width(8);
 
-	// 8272 floppy controller for the NRM's 5.25" drive ("Mini-floppy dr").
-	// Interrupt on master IR2 and DMA through 8089 channel 1 are inferred:
-	// OS88's level-2 code sits next to its FFF4/5 routines.
-	I8272A(config, m_fdc, 8_MHz_XTAL, true);
+	// 8272 floppy controller (U177) for the NRM's 5.25" drive ("Mini-floppy
+	// dr").  Its interrupt is master IR2: the boot ROM polls IRR bit 2.  The
+	// boot ROM's channel program (106184 offset 1E8F) runs on 8089 channel 1
+	// and ends a transfer on byte count or on EXT1; the 8272's interrupt
+	// driving EXT1 is inferred.  READY/ from the drive reaches RDY through a
+	// 220-ohm pull-up and a 7414, so the 8272 polls the drive.  On the real
+	// NRM it polls every 2.05 ms, i.e. a 4 MHz clock.
+	I8272A(config, m_fdc, 8_MHz_XTAL / 2, true);
 	m_fdc->intrq_wr_callback().set(m_pic[0], FUNC(pic8259_device::ir2_w));
+	m_fdc->intrq_wr_callback().append(m_iop, FUNC(i8089_device::ext1_w));
 	m_fdc->drq_wr_callback().set(m_iop, FUNC(i8089_device::drq1_w));
-	FLOPPY_CONNECTOR(config, "fdc:0", nrm_floppies, "525dd", floppy_image_device::default_pc_floppy_formats);
+	FLOPPY_CONNECTOR(config, "fdc:0", nrm_floppies, "525qd", floppy_image_device::default_pc_floppy_formats);
 
 	// iSBC 215B.  The SPU's iNDX drives it and waits on its interrupt at level
 	// 10 (DS 5FDA:00A7 in the SPU program), i.e. IR2 of the SPU's slave PIC, so
