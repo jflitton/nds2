@@ -44,6 +44,7 @@ which git ignores. ROMs go in `local/roms/` in MAME's layout:
     nds2/run.py --run 30 --trace                   # boot, sampling CS:IP once a second
     nds2/run.py --interactive                      # in a window, with the console terminal
     nds2/run.py --no-disk --bootsel 00             # straight to the CPIO monitor
+    nds2/run.py --flop 133639.imd --bootsel 40     # boot iNDX-S41 from the 5.25-inch drive
 
 The console is a TeleVideo 950 at 2400 baud. Intel's power-up test runs first. iNDX asks for the date and time at about 30 emulated seconds;
 `--keys` can answer them. `nds2/run.py --help` lists the rest. Run files (settings, NVRAM, the driver log) go in

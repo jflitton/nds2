@@ -356,6 +356,8 @@ def main() -> int:
                     help="rom: the 215B running its firmware (machine nrm); cmd: the command-level 215 (machine nrmc)")
     ap.add_argument("--hd", action="append", default=[], metavar="UNIT:CHD",
                     help="another drive on the command-level 215's cable, unit 1-3, e.g. 1:blank.chd (repeatable)")
+    ap.add_argument("--flop", type=pathlib.Path, metavar="IMAGE",
+                    help="a disk in the CPIO's 5.25-inch drive (.imd); boot it with --bootsel 40")
     ap.add_argument("--no-disk", action="store_true",
                     help="nothing on the 215's cable (the real NRM with its Priam cabled off)")
     ap.add_argument("--log-215", type=pathlib.Path,
@@ -410,6 +412,8 @@ def main() -> int:
         if a.i215 != "cmd" or unit not in ("1", "2", "3") or not path:
             ap.error("--hd takes UNIT:CHD, unit 1-3, with --215 cmd")
         more += ["-hard%d" % (int(unit) + 1), str(pathlib.Path(path).resolve())]
+    if a.flop:
+        more += ["-flop", str(a.flop.resolve())]
     cmd = [str(a.mame), "nrmc" if a.i215 == "cmd" else "nrm", "-rompath", str(roms)] + ([] if a.no_disk else ["-hard1", str(pathlib.Path(a.chd).resolve())]) + more + [
            "-cfg_directory", str(WORK / "cfg"), "-nvram_directory", str(WORK / "cfg"),
            "-skip_gameinfo", "-log"]
